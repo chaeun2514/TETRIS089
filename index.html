@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>모바일 테트리스</title>
+    <style>
+        /* 1. CSS: 모바일 최적화 및 기본 스타일 */
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #f0f0f0;
+            font-family: 'Arial', sans-serif;
+            user-select: none; /* 모바일에서 텍스트 선택 방지 */
+            padding-top: 20px;
+        }
+
+        #game-info {
+            display: flex;
+            justify-content: space-around;
+            width: 320px;
+            margin-bottom: 15px;
+            color: #333;
+            font-weight: bold;
+        }
+
+        #game-container {
+            border: 5px solid #333;
+            background-color: #111;
+            box-shadow: 0 0 15px rgba(0, 0, 0, 0.7);
+        }
+
+        /* 캔버스 스타일 (게임 보드) */
+        #tetris-canvas {
+            display: block;
+            background-color: #000;
+        }
+
+        /* 컨트롤 버튼 레이아웃 */
+        #controls {
+            display: grid;
+            grid-template-areas:
+                ". rotate ."
+                "left down right"
+                ". drop .";
+            width: 320px; 
+            margin-top: 20px;
+        }
+
+        .control-btn {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 15px;
+            margin: 5px;
+            font-size: 18px;
+            border-radius: 10px;
+            touch-action: manipulation; /* 모바일 지연 제거 */
+            box-shadow: 0 5px #0056b3;
+            transition: background-color 0.1s, transform 0.1s;
+            cursor: pointer;
+        }
+
+        .control-btn:active {
+            box-shadow: 0 2px #0056b3;
+            transform: translateY(3px);
+        }
+
+        #btn-left { grid-area: left; }
+        #btn-right { grid-area: right; }
+        #btn-rotate { grid-area: rotate; background-color: #28a745; box-shadow: 0 5px #1e7e34;}
+        #btn-down { grid-area: down; padding: 10px; background-color: #ffc107; color: #333; box-shadow: 0 5px #d39e00;} 
+        #btn-drop { grid-area: drop; background-color: #dc3545; box-shadow: 0 5px #a71d2a;} 
+        #btn-rotate:active { box-shadow: 0 2px #1e7e34; transform: translateY(3px);}
+        #btn-down:active { box-shadow: 0 2px #d39e00; transform: translateY(3px);}
+        #btn-drop:active { box-shadow: 0 2px #a71d2a; transform: translateY(3px);}
+        
+    </style>
+</head>
+<body>
+
+    <div id="game-info">
+        <div id="score-display">점수: 0</div>
+        <button onclick="startGame()" style="padding: 5px 10px; font-size: 16px; border: none; background-color: #6c757d; color: white; border-radius: 5px; cursor: pointer;">게임 시작</button>
+    </div>
+    
+    <div id="game-container">
+        <canvas id="tetris-canvas"></canvas>
+    </div>
+    
+    <div id="controls">
+        <button id="btn-left" class="control-btn">◀ 왼쪽</button>
+        <button id="btn-rotate" class="control-btn">↻ 회전</button>
+        <button id="btn-right" class="control-btn">▶ 오른쪽</button>
+        <button id="btn-down" class="control-btn">Soft Drop</button>
+        <button id="btn-drop" class="control-btn">Hard Drop</button>
+    </div>
+
+    <script>
+        // 2. JavaScript: 게임 로직
+        const canvas = document.getElementById('tetris-canvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score-display');
+        const COLS = 10; // 열 (Columns)
+        const ROWS = 20; // 행 (Rows)
+        const BLOCK_SIZE = 30; // 픽셀 크기
+
+        // 캔버스 크기 설정
+        canvas.width = COLS * BLOCK_SIZE;
+        canvas.height = ROWS * BLOCK_SIZE;
+        // 캔버스 픽셀을 BLOCK_SIZE 단위로 확대하여 그림 (렌더링 편의를 위해)
+        ctx.scale(BLOCK_SIZE, BLOCK_SIZE);
+
+        // --- 게임 상태 및 상수 ---
+        let playfield = []; // 게임 보드 2D 배열
+        let tetromino = null; // 현재 블록 객체
+        let score = 0;
+        let gameOver = true;
+        let lastTime = 0;
+        const DROP_INTERVAL_INITIAL = 1000; // 초기 하강 속도 (1초)
+        let dropInterval = DROP_INTERVAL_INITIAL;
+        let dropCounter = 0;
+        let rAF; // requestAnimationFrame 핸들
+
+        // 테트리스 블록 정의 (모양, 색상, 내부 값)
+        const TETROMINOS = {
+            'I': { matrix: [[0, 0, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]], color: '#00ffff' },
+            'J': { matrix: [[2, 0, 0], [2, 2, 2], [0, 0, 0]], color: '#0000ff' },
+            'L': { matrix: [[0, 0, 3], [3, 3, 3], [0, 0, 0]], color: '#ff7f00' },
+            'O': { matrix: [[4, 4], [4, 4]], color: '#ffff00' },
+            'S': { matrix: [[0, 5, 5], [5, 5, 0], [0, 0, 0]], color: '#00ff00' },
+            'T': { matrix: [[0, 6, 0], [6, 6, 6], [0, 0, 0]], color: '#800080' },
+            'Z': { matrix: [[7, 7, 0], [0, 7, 7], [0, 0, 0]], color: '#ff0000' }
+        };
+
+        // --- 초기화 및 시작 ---
+        function initGame() {
+            playfield = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+            score = 0;
+            gameOver = false;
+            dropInterval = DROP_INTERVAL_INITIAL;
+            scoreDisplay.textContent = `점수: ${score}`;
+        }
+
+        function startGame() {
+            if (!gameOver) return;
+            initGame();
+            getNewTetromino();
+            lastTime = 0;
+            // 이미 실행 중인 애니메이션이 있다면 취소
+            if (rAF) cancelAnimationFrame(rAF);
+            update();
+        }
+
+        // --- 블록 생성 및 로직 ---
+
+        function getNewTetromino() {
+            const keys = Object.keys(TETROMINOS);
+            const name = keys[Math.floor(Math.random() * keys.length)];
+            const { matrix, color } = TETROMINOS[name];
+            
+            // 초기 위치 설정 (가운데 상단)
+            const col = Math.floor(COLS / 2) - Math.floor(matrix[0].length / 2);
+            const row = -1; 
+
+            tetromino = { name, matrix, color, row, col };
+            
+            // 새 블록 생성 시 충돌 검사 (즉시 게임 오버 확인)
+            if (!isValidMove(tetromino.matrix, 0, 0)) {
+                gameOver = true;
+                cancelAnimationFrame(rAF);
+                setTimeout(() => alert(`Game Over! 최종 점수: ${score}`), 50);
+            }
+        }
+
+        // 충돌 감지 함수
+        function isValidMove(matrix, rowOffset, colOffset) {
+            for (let r = 0; r < matrix.length; r++) {
+                for (let c = 0; c < matrix[r].length; c++) {
+                    if (matrix[r][c] !== 0) {
+                        const newRow = tetromino.row + r + rowOffset;
+                        const newCol = tetromino.col + c + colOffset;
+
+                        // 1. 벽 충돌 (좌/우/바닥)
+                        if (newCol < 0 || newCol >= COLS || newRow >= ROWS) {
+                            return false;
+                        }
+
+                        // 2. 다른 블록과 충돌 (화면 밖은 검사하지 않음)
+                        if (newRow >= 0 && playfield[newRow][newCol] !== 0) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        
+        // 블록 이동 함수
+        function move(dir) { // dir: 'left', 'right', 'down'
+            if (gameOver) return;
+            let colOffset = 0;
+            let rowOffset = 0;
+
+            if (dir === 'left') colOffset = -1;
+            else if (dir === 'right') colOffset = 1;
+            else if (dir === 'down') rowOffset = 1;
+
+            if (isValidMove(tetromino.matrix, rowOffset, colOffset)) {
+                tetromino.col += colOffset;
+                tetromino.row += rowOffset;
+                if (dir === 'down') score += 1; // 소프트 드롭 점수
+                return true;
+            } else if (dir === 'down') {
+                placeTetromino(); // 이동 불가능하면 고정
+                return false;
+            }
+            return false;
+        }
+
+        // 블록 회전 함수
+        function rotateMatrix(matrix) {
+            // 시계 방향 90도 회전
+            const N = matrix.length;
+            const newMatrix = Array.from({ length: N }, () => Array(N).fill(0));
+            for (let r = 0; r < N; r++) {
+                for (let c = 0; c < N; c++) {
+                    newMatrix[c][N - 1 - r] = matrix[r][c];
+                }
+            }
+            return newMatrix;
+        }
+
+        function rotate() {
+            if (gameOver) return;
+            const originalMatrix = tetromino.matrix;
+            const newMatrix = rotateMatrix(originalMatrix);
+
+            // 간단한 충돌 체크 후 회전 적용
+            if (isValidMove(newMatrix, 0, 0)) {
+                tetromino.matrix = newMatrix;
+            }
+        }
+
+        // 블록 고정 및 줄 제거
+        function placeTetromino() {
+            // 현재 블록을 playfield에 고정
+            for (let r = 0; r < tetromino.matrix.length; r++) {
+                for (let c = 0; c < tetromino.matrix[r].length; c++) {
+                    if (tetromino.matrix[r][c] !== 0) {
+                        const gridRow = tetromino.row + r;
+                        const gridCol = tetromino.col + c;
+
+                        if (gridRow >= 0) {
+                            // playfield에 블록 이름(또는 인덱스) 저장
+                            playfield[gridRow][gridCol] = tetromino.name;
+                        }
+                    }
+                }
+            }
+            
+            clearLines();
+            getNewTetromino(); // 다음 블록 가져오기
+        }
+
+        function clearLines() {
+            let linesCleared = 0;
+            // 바닥부터 위로 순회하며 꽉 찬 줄을 찾음
+            for (let r = ROWS - 1; r >= 0; r--) {
+                if (playfield[r].every(cell => cell !== 0)) {
+                    linesCleared++;
+                    
+                    // 꽉 찬 줄 위의 모든 줄을 한 칸씩 아래로 내림
+                    for (let rr = r; rr > 0; rr--) {
+                        playfield[rr] = playfield[rr - 1];
+                    }
+                    // 맨 윗줄은 빈 줄로 채움
+                    playfield[0] = Array(COLS).fill(0);
+                    r++; // 현재 줄을 다시 검사하기 위해 인덱스를 증가
+                }
+            }
+            
+            // 점수 업데이트
+            if (linesCleared > 0) {
+                // 1줄: 100점, 2줄: 300점, 3줄: 500점, 4줄: 800점 (테트리스 고전 공식 간소화)
+                const points = [0, 100, 300, 500, 800];
+                score += points[linesCleared] || 0; 
+                scoreDisplay.textContent = `점수: ${score}`;
+                // 난이도 상승 로직 추가 가능 (dropInterval 감소)
+            }
+        }
+
+        // Hard Drop (바닥까지 한번에)
+        function hardDrop() {
+            if (gameOver) return;
+            while (move('down')) {
+                score += 2; // 하드 드롭 점수
+            }
+        }
+
+
+        // --- 렌더링 (그리기) ---
+        function drawCell(x, y, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(x, y, 1, 1); // 1x1 블록 크기로 그림
+            ctx.strokeStyle = '#222';
+            ctx.strokeRect(x, y, 1, 1);
+        }
+
+        function draw() {
+            // 1. 배경 클리어
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, COLS, ROWS);
+            
+            // 2. 고정된 블록(playfield) 그리기
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const blockName = playfield[r][c];
+                    if (blockName !== 0) {
+                        const color = TETROMINOS[blockName].color;
+                        drawCell(c, r, color);
+                    }
+                }
+            }
+
+            // 3. 현재 움직이는 블록 그리기
+            if (tetromino) {
+                const { matrix, color, row, col } = tetromino;
+                for (let r = 0; r < matrix.length; r++) {
+                    for (let c = 0; c < matrix[r].length; c++) {
+                        if (matrix[r][c] !== 0) {
+                            // 현재 블록의 색상으로 그림
+                            drawCell(col + c, row + r, color);
+                        }
+                    }
+                }
+            }
+        }
+
+
+        // --- 게임 루프 및 입력 처리 ---
+
+        function update(time = 0) {
+            if (gameOver) {
+                draw(); // 마지막 게임 오버 상태를 한 번 그림
+                return;
+            }
+
+            const deltaTime = time - lastTime;
+            lastTime = time;
+
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) {
+                move('down'); // 자동 하강
+                dropCounter = 0;
+            }
+
+            draw();
+            rAF = requestAnimationFrame(update);
+        }
+
+        // 모바일 터치 입력 처리 (버튼)
+        document.getElementById('btn-left').addEventListener('click', () => move('left'));
+        document.getElementById('btn-right').addEventListener('click', () => move('right'));
+        document.getElementById('btn-rotate').addEventListener('click', rotate);
+        document.getElementById('btn-down').addEventListener('click', () => move('down'));
+        document.getElementById('btn-drop').addEventListener('click', hardDrop);
+
+        // (선택 사항) PC 테스트를 위한 키보드 입력
+        document.addEventListener('keydown', (e) => {
+            if (gameOver) return;
+            switch (e.key) {
+                case 'ArrowLeft': move('left'); break;
+                case 'ArrowRight': move('right'); break;
+                case 'ArrowDown': move('down'); break;
+                case 'ArrowUp': rotate(); break;
+                case ' ': hardDrop(); break; // 스페이스바
+            }
+        });
+        
+    </script>
+</body>
+</html>
